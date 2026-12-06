@@ -1,0 +1,1479 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <!-- Optimisation PWA / Plein écran Safari iOS -->
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="Garde-Manger">
+    <meta name="theme-color" content="#f8fafc">
+    <title>Mon Garde-Manger — Congélateur, Frais & Sec</title>
+
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Bibliothèque Scanner Code-Barres (html5-qrcode) -->
+    <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+    <!-- Icônes Lucide -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <!-- Police Inter -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+
+    <style>
+        body {
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            -webkit-tap-highlight-color: transparent;
+            padding-top: env(safe-area-inset-top);
+            padding-bottom: calc(96px + env(safe-area-inset-bottom));
+        }
+        /* Masquer la barre de défilement horizontale sur les filtres tout en gardant le scroll tactile */
+        .no-scrollbar::-webkit-scrollbar {
+            display: none;
+        }
+        .no-scrollbar {
+            -ms-overflow-style: none;
+            scrollbar-width: none;
+        }
+        /* Style du lecteur QR/Code-barres pour iOS */
+        #reader video {
+            border-radius: 1rem;
+            object-fit: cover !important;
+        }
+        #reader__scan_region {
+            background: #000;
+            border-radius: 1rem;
+            overflow: hidden;
+        }
+        /* Animation douce pour les modales style iOS */
+        @keyframes slideUp {
+            from { transform: translateY(100%); opacity: 0; }
+            to { transform: translateY(0); opacity: 1; }
+        }
+        .animate-slide-up {
+            animation: slideUp 0.28s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+        }
+    </style>
+</head>
+<body class="bg-slate-50 text-slate-900 antialiased select-none">
+
+    <!-- EN-TÊTE FIXE STYLE iOS -->
+    <header class="sticky top-0 z-30 bg-slate-50/90 backdrop-blur-md border-b border-slate-200/80 px-4 pt-3 pb-3">
+        <div class="max-w-3xl mx-auto">
+            <div class="flex items-center justify-between mb-3">
+                <div class="flex items-center gap-2.5">
+                    <div class="w-10 h-10 rounded-2xl bg-blue-600 text-white flex items-center justify-center shadow-sm shadow-blue-600/20 text-xl">
+                        ❄️
+                    </div>
+                    <div>
+                        <h1 class="text-xl font-bold tracking-tight text-slate-900 leading-none">Garde-Manger</h1>
+                        <p id="header-stats" class="text-xs text-slate-500 mt-1 font-medium">Chargement du stock...</p>
+                    </div>
+                </div>
+                <!-- Bouton Paramètres / Sauvegarde JSON -->
+                <button onclick="openSettingsModal()" aria-label="Sauvegarde et Options" class="p-2.5 rounded-full bg-white border border-slate-200 text-slate-600 hover:bg-slate-100 active:scale-95 transition shadow-xs">
+                    <i data-lucide="sliders-horizontal" class="w-5 h-5"></i>
+                </button>
+            </div>
+
+            <!-- BANNIÈRE D'ALERTE CONSERVATION -->
+            <div id="alert-banner" class="hidden mb-3 rounded-2xl p-3 flex items-center justify-between gap-3 transition-all cursor-pointer active:scale-[0.99]" onclick="toggleAlertFilter()">
+                <div class="flex items-center gap-2.5">
+                    <span id="alert-banner-icon" class="text-xl">⚠️</span>
+                    <div>
+                        <p id="alert-banner-title" class="text-sm font-bold leading-tight"></p>
+                        <p id="alert-banner-sub" class="text-xs opacity-90 mt-0.5">Appuyez pour filtrer les produits concernés</p>
+                    </div>
+                </div>
+                <span id="alert-banner-badge" class="px-2.5 py-1 rounded-full text-xs font-bold bg-white/80 shadow-xs shrink-0">Voir</span>
+            </div>
+
+            <!-- BARRE DE RECHERCHE RAPIDE + TRI -->
+            <div class="flex gap-2">
+                <div class="relative flex-1">
+                    <i data-lucide="search" class="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"></i>
+                    <input type="search" id="search-input" placeholder="Rechercher un produit, code-barres..." 
+                        class="w-full pl-10 pr-9 py-2.5 bg-white border border-slate-200 rounded-2xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent shadow-2xs transition">
+                    <button id="clear-search-btn" onclick="clearSearch()" class="hidden absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-1">
+                        <i data-lucide="x-circle" class="w-4 h-4"></i>
+                    </button>
+                </div>
+                <select id="sort-select" onchange="renderInventory()" aria-label="Trier par" class="bg-white border border-slate-200 rounded-2xl px-3 py-2.5 text-xs font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500 shadow-2xs">
+                    <option value="expiry">⏳ Péremption</option>
+                    <option value="added">📅 Ajout récent</option>
+                    <option value="name">🔤 Nom (A-Z)</option>
+                </select>
+            </div>
+
+            <!-- ONGLETS DE FILTRES PAR CATÉGORIE -->
+            <div class="flex gap-2 overflow-x-auto no-scrollbar pt-3 pb-0.5" id="category-tabs">
+                <button data-filter="all" onclick="setFilter('all')" class="filter-tab active shrink-0 px-3.5 py-2 rounded-xl text-xs font-semibold transition flex items-center gap-1.5 bg-slate-900 text-white shadow-xs">
+                    <span>Tous</span>
+                    <span id="count-all" class="px-1.5 py-0.5 rounded-full text-[10px] bg-white/20">0</span>
+                </button>
+                <button data-filter="frozen" onclick="setFilter('frozen')" class="filter-tab shrink-0 px-3.5 py-2 rounded-xl text-xs font-semibold transition flex items-center gap-1.5 bg-white text-slate-700 border border-slate-200">
+                    <span>❄️ Surgelé</span>
+                    <span id="count-frozen" class="px-1.5 py-0.5 rounded-full text-[10px] bg-slate-100 text-slate-600">0</span>
+                </button>
+                <button data-filter="fresh" onclick="setFilter('fresh')" class="filter-tab shrink-0 px-3.5 py-2 rounded-xl text-xs font-semibold transition flex items-center gap-1.5 bg-white text-slate-700 border border-slate-200">
+                    <span>🥬 Frais</span>
+                    <span id="count-fresh" class="px-1.5 py-0.5 rounded-full text-[10px] bg-slate-100 text-slate-600">0</span>
+                </button>
+                <button data-filter="dry" onclick="setFilter('dry')" class="filter-tab shrink-0 px-3.5 py-2 rounded-xl text-xs font-semibold transition flex items-center gap-1.5 bg-white text-slate-700 border border-slate-200">
+                    <span>🥫 Sec</span>
+                    <span id="count-dry" class="px-1.5 py-0.5 rounded-full text-[10px] bg-slate-100 text-slate-600">0</span>
+                </button>
+                <button data-filter="alerts" onclick="setFilter('alerts')" class="filter-tab shrink-0 px-3.5 py-2 rounded-xl text-xs font-semibold transition flex items-center gap-1.5 bg-white text-amber-700 border border-amber-200">
+                    <span>⚠️ Alertes</span>
+                    <span id="count-alerts" class="px-1.5 py-0.5 rounded-full text-[10px] bg-amber-100 text-amber-800">0</span>
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <!-- CONTENU PRINCIPAL : LISTE DE L'INVENTAIRE -->
+    <main class="max-w-3xl mx-auto px-4 pt-4">
+        <div id="inventory-list" class="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <!-- Les cartes produits sont injectées ici via JS -->
+        </div>
+
+        <!-- État vide -->
+        <div id="empty-state" class="hidden text-center py-14 px-4">
+            <div class="w-16 h-16 bg-slate-100 rounded-full flex items-center justify-center mx-auto mb-3 text-3xl">
+                🛒
+            </div>
+            <h3 class="text-base font-bold text-slate-800">Aucun produit trouvé</h3>
+            <p class="text-sm text-slate-500 mt-1 max-w-xs mx-auto">Scannez un code-barres ou ajoutez un article manuellement pour commencer votre inventaire.</p>
+            <button onclick="openAddModal()" class="mt-5 inline-flex items-center gap-2 px-5 py-3 rounded-2xl bg-blue-600 text-white font-semibold text-sm shadow-md active:scale-95 transition">
+                <i data-lucide="plus" class="w-4 h-4"></i>
+                Ajouter un produit
+            </button>
+        </div>
+    </main>
+
+    <!-- BARRE D'ACTION FLOTTANTE EN BAS (OPTIMISÉE POUCE iPHONE / iPAD) -->
+    <div class="fixed bottom-0 inset-x-0 z-30 bg-white/90 backdrop-blur-lg border-t border-slate-200/80 px-4 pt-3 pb-[calc(12px+env(safe-area-inset-bottom))]">
+        <div class="max-w-3xl mx-auto flex gap-3">
+            <button onclick="openScannerModal()" class="flex-1 flex items-center justify-center gap-2.5 py-3.5 px-4 rounded-2xl bg-blue-600 hover:bg-blue-700 active:scale-[0.98] text-white font-bold text-sm shadow-lg shadow-blue-600/25 transition">
+                <i data-lucide="scan-barcode" class="w-5 h-5"></i>
+                <span>Scanner Code-Barres</span>
+            </button>
+            <button onclick="openAddModal()" class="flex items-center justify-center gap-2 py-3.5 px-5 rounded-2xl bg-slate-900 hover:bg-slate-800 active:scale-[0.98] text-white font-bold text-sm shadow-md transition">
+                <i data-lucide="plus" class="w-5 h-5"></i>
+                <span>Manuel</span>
+            </button>
+        </div>
+    </div>
+
+    <!-- ===================================================================== -->
+    <!-- MODALE 1 : SCANNER DE CODE-BARRES CAMÉRA (iOS / iPadOS)                -->
+    <!-- ===================================================================== -->
+    <div id="scanner-modal" class="fixed inset-0 z-50 hidden bg-slate-900/80 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
+        <div class="bg-white w-full max-w-lg rounded-t-3xl sm:rounded-3xl p-5 shadow-2xl animate-slide-up max-h-[92vh] overflow-y-auto">
+            <div class="flex items-center justify-between mb-4">
+                <div class="flex items-center gap-2">
+                    <span class="w-8 h-8 rounded-xl bg-blue-100 text-blue-600 flex items-center justify-center">
+                        <i data-lucide="camera" class="w-4 h-4"></i>
+                    </span>
+                    <h2 class="text-lg font-bold text-slate-900">Scanner un article</h2>
+                </div>
+                <button onclick="closeScannerModal()" class="p-2 rounded-full bg-slate-100 text-slate-600 hover:bg-slate-200">
+                    <i data-lucide="x" class="w-5 h-5"></i>
+                </button>
+            </div>
+
+            <!-- Zone Caméra -->
+            <div class="relative rounded-2xl overflow-hidden bg-black aspect-4/3 mb-4 flex items-center justify-center">
+                <div id="reader" class="w-full h-full"></div>
+                <div id="scanner-loading" class="absolute inset-0 flex flex-col items-center justify-center text-white bg-slate-900/90 p-4 text-center">
+                    <div class="w-8 h-8 border-3 border-blue-500 border-t-transparent rounded-full animate-spin mb-3"></div>
+                    <p class="text-sm font-medium">Démarrage de la caméra...</p>
+                    <p class="text-xs text-slate-400 mt-1">Autorisez l'accès à l'appareil photo sur Safari si demandé.</p>
+                </div>
+            </div>
+
+            <!-- Message d'erreur caméra éventuel (ex: ouverture en fichier local sans HTTPS) -->
+            <div id="camera-error-box" class="hidden mb-4 p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-xs">
+                <p class="font-bold flex items-center gap-1.5 mb-1">
+                    <i data-lucide="alert-triangle" class="w-4 h-4 text-amber-600"></i>
+                    Caméra inaccessible sur ce navigateur
+                </p>
+                <p id="camera-error-msg" class="leading-relaxed">iOS Safari exige une connexion sécurisée (HTTPS) pour accéder à la caméra. Vous pouvez saisir le code-barres manuellement ci-dessous pour rechercher le produit automatiquement !</p>
+            </div>
+
+            <!-- Saisie manuelle de code-barres en fallback -->
+            <div class="bg-slate-50 p-3.5 rounded-2xl border border-slate-200">
+                <label class="block text-xs font-bold text-slate-700 mb-2">Ou saisir le numéro du code-barres :</label>
+                <div class="flex gap-2">
+                    <input type="text" id="manual-barcode-input" inputmode="numeric" pattern="[0-9]*" placeholder="Ex: 3017620422003" 
+                        class="flex-1 px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-sm font-mono focus:outline-none focus:ring-2 focus:ring-blue-500">
+                    <button onclick="lookupManualBarcode()" class="px-4 py-2.5 bg-blue-600 text-white font-semibold text-sm rounded-xl hover:bg-blue-700 active:scale-95 transition shrink-0">
+                        Rechercher
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ===================================================================== -->
+    <!-- MODALE 2 : AJOUTER / MODIFIER UN PRODUIT                              -->
+    <!-- ===================================================================== -->
+    <div id="product-modal" class="fixed inset-0 z-50 hidden bg-slate-900/70 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
+        <div class="bg-white w-full max-w-lg rounded-t-3xl sm:rounded-3xl p-5 shadow-2xl animate-slide-up max-h-[92vh] overflow-y-auto">
+            <div class="flex items-center justify-between mb-4">
+                <h2 id="modal-title" class="text-lg font-bold text-slate-900">Ajouter un produit</h2>
+                <button onclick="closeProductModal()" class="p-2 rounded-full bg-slate-100 text-slate-600 hover:bg-slate-200">
+                    <i data-lucide="x" class="w-5 h-5"></i>
+                </button>
+            </div>
+
+            <!-- Bandeau statut Open Food Facts -->
+            <div id="off-status" class="hidden mb-4 p-3 rounded-2xl text-xs font-medium flex items-center gap-2.5"></div>
+
+            <form id="product-form" onsubmit="saveProduct(event)" class="space-y-4">
+                <input type="hidden" id="edit-id">
+                <input type="hidden" id="prod-image-url">
+
+                <!-- Nom du produit + Aperçu photo miniature en direct -->
+                <div>
+                    <label for="prod-name" class="block text-xs font-bold text-slate-700 mb-1.5">Nom du produit *</label>
+                    <div class="flex items-center gap-2.5">
+                        <!-- Miniature en direct avec bouton loupe web -->
+                        <div id="modal-image-preview" onclick="triggerWebImageSearch(true)" title="Cliquer pour chercher une photo sur le web"
+                            class="w-13 h-13 shrink-0 rounded-2xl bg-slate-100 border border-slate-200 flex items-center justify-center overflow-hidden cursor-pointer relative group">
+                            <span id="modal-image-fallback" class="text-xl">❄️</span>
+                            <img id="modal-image-img" src="" alt="" class="hidden w-full h-full object-contain bg-white p-0.5">
+                        </div>
+
+                        <div class="relative flex-1">
+                            <input type="text" id="prod-name" required placeholder="Ex: Filets de poulet, Petits pois, Pâtes..."
+                                oninput="onProductNameInput()"
+                                class="w-full pl-3.5 pr-10 py-3 bg-slate-50 border border-slate-200 rounded-2xl text-sm font-medium focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500">
+                            <button type="button" onclick="triggerWebImageSearch(true)" title="Chercher une miniature sur le web"
+                                class="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 rounded-xl text-slate-400 hover:text-blue-600 hover:bg-blue-50 transition">
+                                <i data-lucide="image-plus" class="w-4 h-4"></i>
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Carrousel de suggestions de miniatures web (Open Food Facts) -->
+                    <div id="web-image-suggestions" class="hidden mt-2.5 p-2.5 rounded-2xl bg-slate-50 border border-slate-200">
+                        <div class="flex items-center justify-between mb-1.5">
+                            <span id="web-image-label" class="text-[11px] font-semibold text-slate-600">Photos trouvées sur le web :</span>
+                            <button type="button" onclick="clearProductImage()" class="text-[11px] text-slate-400 hover:text-red-500 font-medium">Aucune photo</button>
+                        </div>
+                        <div id="web-image-list" class="flex gap-2 overflow-x-auto no-scrollbar pb-0.5">
+                            <!-- Miniatures cliquables injectées ici -->
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Catégorie (Sélecteur tactile grand format) -->
+                <div>
+                    <label class="block text-xs font-bold text-slate-700 mb-1.5">Emplacement / Conservation *</label>
+                    <div class="grid grid-cols-3 gap-2">
+                        <label class="cursor-pointer">
+                            <input type="radio" name="prod-category" value="frozen" class="peer sr-only" checked onchange="onCategoryChange()">
+                            <div class="py-3 px-2 rounded-2xl border-2 border-slate-200 bg-slate-50 text-center peer-checked:border-blue-600 peer-checked:bg-blue-50 peer-checked:text-blue-700 transition">
+                                <div class="text-xl mb-0.5">❄️</div>
+                                <div class="text-xs font-bold">Surgelé</div>
+                            </div>
+                        </label>
+                        <label class="cursor-pointer">
+                            <input type="radio" name="prod-category" value="fresh" class="peer sr-only" onchange="onCategoryChange()">
+                            <div class="py-3 px-2 rounded-2xl border-2 border-slate-200 bg-slate-50 text-center peer-checked:border-emerald-600 peer-checked:bg-emerald-50 peer-checked:text-emerald-700 transition">
+                                <div class="text-xl mb-0.5">🥬</div>
+                                <div class="text-xs font-bold">Frais</div>
+                            </div>
+                        </label>
+                        <label class="cursor-pointer">
+                            <input type="radio" name="prod-category" value="dry" class="peer sr-only" onchange="onCategoryChange()">
+                            <div class="py-3 px-2 rounded-2xl border-2 border-slate-200 bg-slate-50 text-center peer-checked:border-amber-600 peer-checked:bg-amber-50 peer-checked:text-amber-700 transition">
+                                <div class="text-xl mb-0.5">🥫</div>
+                                <div class="text-xs font-bold">Sec</div>
+                            </div>
+                        </label>
+                    </div>
+                </div>
+
+                <!-- Quantité & Unité -->
+                <div class="grid grid-cols-2 gap-3">
+                    <div>
+                        <label for="prod-qty" class="block text-xs font-bold text-slate-700 mb-1.5">Quantité *</label>
+                        <div class="flex items-center bg-slate-50 border border-slate-200 rounded-2xl overflow-hidden">
+                            <button type="button" onclick="adjustModalQty(-1)" class="px-3.5 py-3 text-slate-600 hover:bg-slate-200 font-bold text-base">−</button>
+                            <input type="number" id="prod-qty" value="1" min="1" step="1" required 
+                                class="w-full text-center bg-transparent font-bold text-sm focus:outline-none">
+                            <button type="button" onclick="adjustModalQty(1)" class="px-3.5 py-3 text-slate-600 hover:bg-slate-200 font-bold text-base">+</button>
+                        </div>
+                    </div>
+                    <div>
+                        <label for="prod-unit" class="block text-xs font-bold text-slate-700 mb-1.5">Unité</label>
+                        <select id="prod-unit" class="w-full px-3.5 py-3 bg-slate-50 border border-slate-200 rounded-2xl text-sm font-medium focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500">
+                            <option value="pièce(s)">pièce(s)</option>
+                            <option value="paquet(s)">paquet(s)</option>
+                            <option value="boîte(s)">boîte(s)</option>
+                            <option value="portion(s)">portion(s)</option>
+                            <option value="bouteille(s)">bouteille(s)</option>
+                            <option value="pot(s)">pot(s)</option>
+                            <option value="kg">kg</option>
+                            <option value="g">g</option>
+                        </select>
+                    </div>
+                </div>
+
+                <!-- Dates : Ajout / Congélation & Date Limite -->
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                        <label id="added-date-label" for="prod-added" class="block text-xs font-bold text-slate-700 mb-1.5">Date de mise au congélateur</label>
+                        <input type="date" id="prod-added" required 
+                            class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-2xl text-sm font-medium focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500">
+                    </div>
+                    <div>
+                        <label for="prod-expiry" class="block text-xs font-bold text-slate-700 mb-1.5">Date limite de conservation *</label>
+                        <input type="date" id="prod-expiry" required 
+                            class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-2xl text-sm font-medium focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500">
+                    </div>
+                </div>
+
+                <!-- Raccourcis intelligents de durée de conservation -->
+                <div>
+                    <span class="block text-[11px] font-semibold text-slate-500 mb-1.5">Raccourcis rapides depuis la date d'ajout :</span>
+                    <div id="expiry-shortcuts" class="flex flex-wrap gap-1.5">
+                        <!-- Boutons générés dynamiquement selon la catégorie -->
+                    </div>
+                </div>
+
+                <!-- Code-barres (optionnel) -->
+                <div>
+                    <label for="prod-barcode" class="block text-xs font-bold text-slate-700 mb-1.5">Code-barres (optionnel)</label>
+                    <input type="text" id="prod-barcode" inputmode="numeric" placeholder="Scanné ou saisi" 
+                        class="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-2xl text-xs font-mono text-slate-600 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500">
+                </div>
+
+                <!-- Lien image web personnalisé (repliable / discret) -->
+                <details class="group">
+                    <summary class="text-[11px] font-semibold text-slate-400 hover:text-slate-600 cursor-pointer select-none list-none flex items-center gap-1">
+                        <i data-lucide="link" class="w-3 h-3"></i>
+                        <span>Lien URL de la photo web (optionnel)</span>
+                    </summary>
+                    <div class="mt-1.5 flex gap-2">
+                        <input type="url" id="prod-image-url-input" placeholder="https://..." oninput="setModalImagePreview(this.value)"
+                            class="flex-1 px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-600 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500">
+                        <button type="button" onclick="clearProductImage()" class="px-2.5 py-2 rounded-xl bg-slate-100 text-slate-600 text-xs font-semibold hover:bg-slate-200">
+                            Effacer
+                        </button>
+                    </div>
+                </details>
+
+                <!-- Bouton Enregistrer -->
+                <div class="pt-2 flex gap-2">
+                    <button type="submit" class="w-full py-3.5 px-5 rounded-2xl bg-blue-600 hover:bg-blue-700 active:scale-[0.98] text-white font-bold text-sm shadow-lg shadow-blue-600/25 transition">
+                        Enregistrer dans l'inventaire
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- ===================================================================== -->
+    <!-- MODALE 3 : PARAMÈTRES, EXPORT / IMPORT JSON & RÉINITIALISATION        -->
+    <!-- ===================================================================== -->
+    <div id="settings-modal" class="fixed inset-0 z-50 hidden bg-slate-900/70 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
+        <div class="bg-white w-full max-w-lg rounded-t-3xl sm:rounded-3xl p-5 shadow-2xl animate-slide-up max-h-[90vh] overflow-y-auto">
+            <div class="flex items-center justify-between mb-4">
+                <h2 class="text-lg font-bold text-slate-900">Sauvegarde & Réglages</h2>
+                <button onclick="closeSettingsModal()" class="p-2 rounded-full bg-slate-100 text-slate-600 hover:bg-slate-200">
+                    <i data-lucide="x" class="w-5 h-5"></i>
+                </button>
+            </div>
+
+            <div class="space-y-4">
+                <!-- Seuils d'alerte configurables -->
+                <div class="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
+                    <h3 class="text-xs font-bold uppercase tracking-wider text-slate-500">Délai d'alerte avant péremption</h3>
+                    <div class="grid grid-cols-3 gap-2 text-center">
+                        <div>
+                            <label class="block text-xs font-semibold text-slate-700 mb-1">❄️ Surgelé (j)</label>
+                            <input type="number" id="thresh-frozen" min="1" max="90" class="w-full p-2 rounded-xl border border-slate-300 text-center text-sm font-bold bg-white">
+                        </div>
+                        <div>
+                            <label class="block text-xs font-semibold text-slate-700 mb-1">🥬 Frais (j)</label>
+                            <input type="number" id="thresh-fresh" min="1" max="30" class="w-full p-2 rounded-xl border border-slate-300 text-center text-sm font-bold bg-white">
+                        </div>
+                        <div>
+                            <label class="block text-xs font-semibold text-slate-700 mb-1">🥫 Sec (j)</label>
+                            <input type="number" id="thresh-dry" min="1" max="180" class="w-full p-2 rounded-xl border border-slate-300 text-center text-sm font-bold bg-white">
+                        </div>
+                    </div>
+                    <button onclick="saveThresholds()" class="w-full py-2 rounded-xl bg-slate-800 text-white text-xs font-semibold hover:bg-slate-900 transition">
+                        Appliquer les seuils
+                    </button>
+                </div>
+
+                <!-- Transfert iPhone <-> iPad (Export / Import JSON) -->
+                <div class="p-4 rounded-2xl bg-blue-50/70 border border-blue-200 space-y-3">
+                    <div>
+                        <h3 class="text-xs font-bold uppercase tracking-wider text-blue-800">Synchronisation iPhone / iPad</h3>
+                        <p class="text-xs text-blue-700/80 mt-0.5">Exportez votre inventaire en fichier JSON pour le transférer via AirDrop, iCloud ou Fichiers.</p>
+                    </div>
+                    <div class="grid grid-cols-2 gap-2.5">
+                        <button onclick="exportJSON()" class="flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl bg-blue-600 text-white text-xs font-bold hover:bg-blue-700 transition">
+                            <i data-lucide="download" class="w-4 h-4"></i>
+                            Exporter JSON
+                        </button>
+                        <label class="flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl bg-white border border-blue-300 text-blue-700 text-xs font-bold hover:bg-blue-50 transition cursor-pointer">
+                            <i data-lucide="upload" class="w-4 h-4"></i>
+                            Importer JSON
+                            <input type="file" accept=".json,application/json" onchange="importJSON(event)" class="hidden">
+                        </label>
+                    </div>
+                </div>
+
+                <!-- Astuce Écran d'accueil iOS -->
+                <div class="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs text-slate-600 flex gap-3 items-start">
+                    <span class="text-lg">📱</span>
+                    <p><strong>Astuce iPad / iPhone :</strong> Dans Safari, appuyez sur le bouton <strong>Partager</strong> <span class="inline-block px-1.5 py-0.5 bg-slate-200 rounded text-[10px] font-bold">↑</span> puis sur <strong>« Sur l'écran d'accueil »</strong> pour l'utiliser comme une vraie application.</p>
+                </div>
+
+                <!-- Zone dangereuse : Vider l'inventaire -->
+                <div class="pt-2 border-t border-slate-200 flex items-center justify-between">
+                    <span class="text-xs text-slate-500">Réinitialiser les données locales</span>
+                    <button id="clear-all-btn" onclick="confirmClearAll()" class="px-3.5 py-2 rounded-xl bg-red-50 text-red-600 border border-red-200 text-xs font-bold hover:bg-red-100 transition">
+                        Tout vider
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- TOAST DE NOTIFICATION -->
+    <div id="toast" class="fixed top-20 left-1/2 -translate-x-1/2 z-50 pointer-events-none opacity-0 transition-all duration-300 transform -translate-y-2">
+        <div id="toast-content" class="px-4 py-2.5 rounded-2xl bg-slate-900 text-white text-xs font-semibold shadow-xl flex items-center gap-2">
+        </div>
+    </div>
+
+    <!-- LIGHTBOX APERÇU PHOTO RAPIDE -->
+    <div id="image-lightbox" onclick="closeImageLightbox()" class="fixed inset-0 z-50 hidden bg-slate-900/80 backdrop-blur-xs flex items-center justify-center p-6">
+        <div onclick="event.stopPropagation()" class="bg-white rounded-3xl p-4 max-w-xs w-full shadow-2xl text-center animate-slide-up">
+            <div class="w-full aspect-square rounded-2xl bg-slate-50 border border-slate-100 flex items-center justify-center overflow-hidden mb-3">
+                <img id="lightbox-img" src="" alt="Aperçu produit" class="max-w-full max-h-full object-contain p-2">
+            </div>
+            <p id="lightbox-title" class="text-sm font-bold text-slate-900 line-clamp-2"></p>
+            <button onclick="closeImageLightbox()" class="mt-3 w-full py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition">
+                Fermer
+            </button>
+        </div>
+    </div>
+
+    <script>
+        // =========================================================================
+        // ÉTAT DE L'APPLICATION & PERSISTANCE LOCALSTORAGE
+        // =========================================================================
+        const STORAGE_KEY = 'gardemanger_inventory_v1';
+        const SETTINGS_KEY = 'gardemanger_settings_v1';
+
+        let inventory = [];
+        let currentFilter = 'all';
+        let html5QrCode = null;
+        let isScanning = false;
+        let clearConfirmTimeout = null;
+        let webSearchDebounceTimer = null;
+        let lastSearchedQuery = '';
+
+        // Paramètres par défaut (seuils d'alerte en jours)
+        let settings = {
+            thresholds: {
+                frozen: 15,
+                fresh: 3,
+                dry: 15
+            }
+        };
+
+        // Métadonnées des catégories
+        const CATEGORIES = {
+            frozen: {
+                label: 'Surgelé',
+                emoji: '❄️',
+                badgeBg: 'bg-blue-50 text-blue-700 border-blue-200',
+                dateLabel: 'Mis au congélateur'
+            },
+            fresh: {
+                label: 'Frais',
+                emoji: '🥬',
+                badgeBg: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+                dateLabel: 'Ajouté le'
+            },
+            dry: {
+                label: 'Sec',
+                emoji: '🥫',
+                badgeBg: 'bg-amber-50 text-amber-800 border-amber-200',
+                dateLabel: 'Ajouté le'
+            }
+        };
+
+        // Raccourcis de conservation intelligents par catégorie
+        const EXPIRY_SHORTCUTS = {
+            frozen: [
+                { label: '+1 mois', months: 1 },
+                { label: '+3 mois', months: 3 },
+                { label: '+6 mois', months: 6 },
+                { label: '+12 mois', months: 12 }
+            ],
+            fresh: [
+                { label: '+2 jours', days: 2 },
+                { label: '+4 jours', days: 4 },
+                { label: '+7 jours', days: 7 },
+                { label: '+14 jours', days: 14 }
+            ],
+            dry: [
+                { label: '+1 mois', months: 1 },
+                { label: '+3 mois', months: 3 },
+                { label: '+6 mois', months: 6 },
+                { label: '+1 an', months: 12 }
+            ]
+        };
+
+        // =========================================================================
+        // INITIALISATION
+        // =========================================================================
+        document.addEventListener('DOMContentLoaded', () => {
+            loadSettings();
+            loadInventory();
+            lucide.createIcons();
+
+            // Écouteur de recherche instantanée
+            const searchInput = document.getElementById('search-input');
+            searchInput.addEventListener('input', () => {
+                document.getElementById('clear-search-btn').classList.toggle('hidden', !searchInput.value);
+                renderInventory();
+            });
+
+            // Recalculer la date limite si la date d'ajout change
+            document.getElementById('prod-added').addEventListener('change', () => {
+                renderExpiryShortcuts();
+            });
+
+            renderInventory();
+        });
+
+        function loadSettings() {
+            try {
+                const saved = localStorage.getItem(SETTINGS_KEY);
+                if (saved) {
+                    const parsed = JSON.parse(saved);
+                    settings = { ...settings, ...parsed };
+                }
+            } catch (e) {
+                console.error('Erreur lecture paramètres:', e);
+            }
+        }
+
+        function saveSettingsToStorage() {
+            localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+        }
+
+        function loadInventory() {
+            try {
+                const saved = localStorage.getItem(STORAGE_KEY);
+                if (saved) {
+                    inventory = JSON.parse(saved);
+                } else {
+                    // Données de démonstration au premier lancement
+                    inventory = getInitialDemoData();
+                    saveInventory();
+                }
+            } catch (e) {
+                console.error('Erreur lecture inventaire:', e);
+                inventory = [];
+            }
+        }
+
+        function saveInventory() {
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(inventory));
+            renderInventory();
+        }
+
+        function getInitialDemoData() {
+            const today = new Date();
+            const offsetDate = (days) => {
+                const d = new Date(today);
+                d.setDate(d.getDate() + days);
+                return d.toISOString().split('T')[0];
+            };
+
+            return [
+                {
+                    id: 'demo-1',
+                    name: 'Filets de poulet fermier',
+                    category: 'frozen',
+                    quantity: 4,
+                    unit: 'pièce(s)',
+                    addedDate: offsetDate(-45),
+                    expiryDate: offsetDate(10), // Alerte proche (< 15j)
+                    barcode: '3270190207924',
+                    imageUrl: ''
+                },
+                {
+                    id: 'demo-2',
+                    name: 'Yaourts nature brassés',
+                    category: 'fresh',
+                    quantity: 6,
+                    unit: 'pot(s)',
+                    addedDate: offsetDate(-5),
+                    expiryDate: offsetDate(2), // Alerte proche (<= 3j)
+                    barcode: '3033490004743',
+                    imageUrl: 'https://images.openfoodfacts.org/images/products/303/349/000/4743/front_fr.119.200.jpg'
+                },
+                {
+                    id: 'demo-3',
+                    name: 'Haricots verts extra-fins',
+                    category: 'frozen',
+                    quantity: 2,
+                    unit: 'paquet(s)',
+                    addedDate: offsetDate(-20),
+                    expiryDate: offsetDate(160), // OK
+                    barcode: '3270160725083',
+                    imageUrl: ''
+                },
+                {
+                    id: 'demo-4',
+                    name: 'Pâtes Spaghetti Bio 500g',
+                    category: 'dry',
+                    quantity: 3,
+                    unit: 'paquet(s)',
+                    addedDate: offsetDate(-30),
+                    expiryDate: offsetDate(320), // OK
+                    barcode: '3017760000109',
+                    imageUrl: 'https://images.openfoodfacts.org/images/products/301/776/000/0109/front_fr.95.200.jpg'
+                },
+                {
+                    id: 'demo-5',
+                    name: 'Crème fraîche épaisse',
+                    category: 'fresh',
+                    quantity: 1,
+                    unit: 'pot(s)',
+                    addedDate: offsetDate(-12),
+                    expiryDate: offsetDate(-1), // Périmé
+                    barcode: '',
+                    imageUrl: ''
+                }
+            ];
+        }
+
+        // =========================================================================
+        // CALCULS DE DATES & STATUTS D'ALERTE
+        // =========================================================================
+        function getDaysRemaining(expiryDateStr) {
+            const today = new Date();
+            today.setHours(0, 0, 0, 0);
+            const expiry = new Date(expiryDateStr + 'T00:00:00');
+            const diffTime = expiry.getTime() - today.getTime();
+            return Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+        }
+
+        function getAlertStatus(item) {
+            const days = getDaysRemaining(item.expiryDate);
+            const threshold = settings.thresholds[item.category] || 7;
+
+            if (days <= 0) {
+                return {
+                    level: 'expired',
+                    days,
+                    label: days === 0 ? "Expire aujourd'hui !" : `Dépassé de ${Math.abs(days)} j`,
+                    badgeClass: 'bg-red-100 text-red-700 border-red-200',
+                    cardBorder: 'border-red-300 bg-red-50/30',
+                    dot: '🔴'
+                };
+            }
+            if (days <= threshold) {
+                return {
+                    level: 'warning',
+                    days,
+                    label: days === 1 ? 'Demain (1 j)' : `Dans ${days} jours`,
+                    badgeClass: 'bg-amber-100 text-amber-800 border-amber-200',
+                    cardBorder: 'border-amber-300 bg-amber-50/20',
+                    dot: '🟠'
+                };
+            }
+            return {
+                level: 'ok',
+                days,
+                label: days > 60 ? `Dans ~${Math.round(days / 30)} mois` : `Dans ${days} jours`,
+                badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+                cardBorder: 'border-slate-200 bg-white',
+                dot: '🟢'
+            };
+        }
+
+        function formatDateFR(dateStr) {
+            if (!dateStr) return '—';
+            const [y, m, d] = dateStr.split('-');
+            return `${d}/${m}/${y}`;
+        }
+
+        // =========================================================================
+        // RENDU DE L'INVENTAIRE, COMPTEURS & BANNIÈRE D'ALERTE
+        // =========================================================================
+        function renderInventory() {
+            const listEl = document.getElementById('inventory-list');
+            const emptyEl = document.getElementById('empty-state');
+            const searchQuery = document.getElementById('search-input').value.trim().toLowerCase();
+            const sortBy = document.getElementById('sort-select').value;
+
+            // Calcul des compteurs par catégorie et alertes
+            let counts = { all: inventory.length, frozen: 0, fresh: 0, dry: 0, alerts: 0, expired: 0, warning: 0 };
+
+            inventory.forEach(item => {
+                if (counts[item.category] !== undefined) counts[item.category]++;
+                const status = getAlertStatus(item);
+                if (status.level === 'expired') {
+                    counts.alerts++;
+                    counts.expired++;
+                } else if (status.level === 'warning') {
+                    counts.alerts++;
+                    counts.warning++;
+                }
+            });
+
+            // Mise à jour des badges des onglets
+            document.getElementById('count-all').textContent = counts.all;
+            document.getElementById('count-frozen').textContent = counts.frozen;
+            document.getElementById('count-fresh').textContent = counts.fresh;
+            document.getElementById('count-dry').textContent = counts.dry;
+            document.getElementById('count-alerts').textContent = counts.alerts;
+            document.getElementById('header-stats').textContent = `${counts.all} article${counts.all > 1 ? 's' : ''} en stock`;
+
+            // Mise à jour de la bannière d'alerte globale
+            updateAlertBanner(counts);
+
+            // Filtrage
+            let filtered = inventory.filter(item => {
+                const status = getAlertStatus(item);
+                if (currentFilter === 'alerts' && status.level === 'ok') return false;
+                if (['frozen', 'fresh', 'dry'].includes(currentFilter) && item.category !== currentFilter) return false;
+
+                if (searchQuery) {
+                    const matchName = item.name.toLowerCase().includes(searchQuery);
+                    const matchBarcode = item.barcode && item.barcode.includes(searchQuery);
+                    return matchName || matchBarcode;
+                }
+                return true;
+            });
+
+            // Tri
+            filtered.sort((a, b) => {
+                if (sortBy === 'expiry') {
+                    return new Date(a.expiryDate) - new Date(b.expiryDate);
+                } else if (sortBy === 'added') {
+                    return new Date(b.addedDate) - new Date(a.addedDate);
+                } else {
+                    return a.name.localeCompare(b.name, 'fr');
+                }
+            });
+
+            // Affichage
+            if (filtered.length === 0) {
+                listEl.innerHTML = '';
+                emptyEl.classList.remove('hidden');
+                return;
+            }
+
+            emptyEl.classList.add('hidden');
+            listEl.innerHTML = filtered.map(item => {
+                const cat = CATEGORIES[item.category] || CATEGORIES.dry;
+                const status = getAlertStatus(item);
+                const hasImg = item.imageUrl && item.imageUrl.trim().startsWith('http');
+
+                return `
+                <article class="rounded-2xl border ${status.cardBorder} p-4 shadow-2xs transition-all flex flex-col justify-between gap-3">
+                    <div>
+                        <!-- Haut de carte : Catégorie & Badge Péremption -->
+                        <div class="flex items-center justify-between gap-2 mb-2.5">
+                            <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg text-[11px] font-bold border ${cat.badgeBg}">
+                                ${cat.emoji} ${cat.label}
+                            </span>
+                            <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg text-[11px] font-bold border ${status.badgeClass}">
+                                ${status.dot} ${status.label}
+                            </span>
+                        </div>
+
+                        <!-- Miniature photo web + Nom du produit -->
+                        <div class="flex items-center gap-3">
+                            ${hasImg ? `
+                            <button type="button" onclick="openImageLightbox('${escapeAttr(item.imageUrl)}', '${escapeAttr(item.name)}')"
+                                class="w-13 h-13 shrink-0 rounded-xl bg-white border border-slate-200/90 overflow-hidden flex items-center justify-center shadow-2xs active:scale-95 transition">
+                                <img src="${escapeAttr(item.imageUrl)}" alt="${escapeAttr(item.name)}" loading="lazy"
+                                    onerror="this.parentElement.outerHTML='<div class=\\'w-13 h-13 shrink-0 rounded-xl bg-slate-100 border border-slate-200/70 flex items-center justify-center text-xl\\'>${cat.emoji}</div>'"
+                                    class="w-full h-full object-contain p-0.5">
+                            </button>` : `
+                            <div class="w-13 h-13 shrink-0 rounded-xl bg-slate-100/80 border border-slate-200/70 flex items-center justify-center text-xl">
+                                ${cat.emoji}
+                            </div>`}
+
+                            <div class="min-w-0 flex-1">
+                                <h3 class="font-bold text-slate-900 text-base leading-snug break-words line-clamp-2">${escapeHTML(item.name)}</h3>
+                                ${item.barcode ? `<p class="text-[11px] font-mono text-slate-400 mt-0.5 truncate">#${escapeHTML(item.barcode)}</p>` : ''}
+                            </div>
+                        </div>
+
+                        <!-- Dates (Congélation/Ajout & Limite) -->
+                        <div class="mt-3 space-y-1 text-xs text-slate-500">
+                            <div class="flex items-center justify-between">
+                                <span>${cat.dateLabel} :</span>
+                                <span class="font-semibold text-slate-700">${formatDateFR(item.addedDate)}</span>
+                            </div>
+                            <div class="flex items-center justify-between">
+                                <span>Limite conservation :</span>
+                                <span class="font-bold ${status.level === 'expired' ? 'text-red-600' : status.level === 'warning' ? 'text-amber-700' : 'text-slate-800'}">
+                                    ${formatDateFR(item.expiryDate)}
+                                </span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Bas de carte : Contrôle rapide du stock (+/-) et Actions -->
+                    <div class="pt-3 border-t border-slate-100 flex items-center justify-between gap-2">
+                        <!-- Stepper quantité tactile -->
+                        <div class="inline-flex items-center bg-slate-100 rounded-xl p-1">
+                            <button onclick="updateQuantity('${item.id}', -1)" aria-label="Diminuer la quantité" 
+                                class="w-8 h-8 rounded-lg bg-white text-slate-700 font-bold shadow-2xs active:scale-90 transition flex items-center justify-center">
+                                −
+                            </button>
+                            <span class="px-3 text-xs font-bold text-slate-900 min-w-[68px] text-center">
+                                ${item.quantity} ${escapeHTML(item.unit)}
+                            </span>
+                            <button onclick="updateQuantity('${item.id}', 1)" aria-label="Augmenter la quantité" 
+                                class="w-8 h-8 rounded-lg bg-white text-slate-700 font-bold shadow-2xs active:scale-90 transition flex items-center justify-center">
+                                +
+                            </button>
+                        </div>
+
+                        <!-- Modifier / Supprimer -->
+                        <div class="flex items-center gap-1.5">
+                            <button onclick="openEditModal('${item.id}')" aria-label="Modifier" class="p-2 rounded-xl text-slate-500 hover:text-blue-600 hover:bg-blue-50 active:scale-90 transition">
+                                <i data-lucide="pencil" class="w-4 h-4"></i>
+                            </button>
+                            <button onclick="deleteProduct('${item.id}')" aria-label="Supprimer" class="p-2 rounded-xl text-slate-400 hover:text-red-600 hover:bg-red-50 active:scale-90 transition">
+                                <i data-lucide="trash-2" class="w-4 h-4"></i>
+                            </button>
+                        </div>
+                    </div>
+                </article>
+                `;
+            }).join('');
+
+            lucide.createIcons();
+        }
+
+        function updateAlertBanner(counts) {
+            const banner = document.getElementById('alert-banner');
+            const title = document.getElementById('alert-banner-title');
+            const icon = document.getElementById('alert-banner-icon');
+            const badge = document.getElementById('alert-banner-badge');
+
+            if (counts.alerts === 0) {
+                banner.classList.add('hidden');
+                return;
+            }
+
+            banner.classList.remove('hidden');
+            if (counts.expired > 0) {
+                banner.className = 'mb-3 rounded-2xl p-3 flex items-center justify-between gap-3 transition-all cursor-pointer active:scale-[0.99] bg-red-600 text-white shadow-sm';
+                icon.textContent = '🚨';
+                title.textContent = `${counts.expired} périmé${counts.expired > 1 ? 's' : ''}${counts.warning > 0 ? ` et ${counts.warning} bientôt` : ''}`;
+                badge.className = 'px-2.5 py-1 rounded-full text-xs font-bold bg-white text-red-700 shadow-xs shrink-0';
+            } else {
+                banner.className = 'mb-3 rounded-2xl p-3 flex items-center justify-between gap-3 transition-all cursor-pointer active:scale-[0.99] bg-amber-500 text-white shadow-sm';
+                icon.textContent = '⚠️';
+                title.textContent = `${counts.warning} produit${counts.warning > 1 ? 's' : ''} approche${counts.warning > 1 ? 'nt' : ''} de la limite`;
+                badge.className = 'px-2.5 py-1 rounded-full text-xs font-bold bg-white text-amber-800 shadow-xs shrink-0';
+            }
+            badge.textContent = currentFilter === 'alerts' ? 'Tout voir' : 'Filtrer';
+        }
+
+        function setFilter(filter) {
+            currentFilter = filter;
+            document.querySelectorAll('.filter-tab').forEach(btn => {
+                const isActive = btn.dataset.filter === filter;
+                if (isActive) {
+                    btn.className = 'filter-tab active shrink-0 px-3.5 py-2 rounded-xl text-xs font-semibold transition flex items-center gap-1.5 bg-slate-900 text-white shadow-xs';
+                } else if (btn.dataset.filter === 'alerts') {
+                    btn.className = 'filter-tab shrink-0 px-3.5 py-2 rounded-xl text-xs font-semibold transition flex items-center gap-1.5 bg-white text-amber-700 border border-amber-200';
+                } else {
+                    btn.className = 'filter-tab shrink-0 px-3.5 py-2 rounded-xl text-xs font-semibold transition flex items-center gap-1.5 bg-white text-slate-700 border border-slate-200';
+                }
+            });
+            renderInventory();
+        }
+
+        function toggleAlertFilter() {
+            setFilter(currentFilter === 'alerts' ? 'all' : 'alerts');
+        }
+
+        function clearSearch() {
+            const input = document.getElementById('search-input');
+            input.value = '';
+            document.getElementById('clear-search-btn').classList.add('hidden');
+            renderInventory();
+        }
+
+        // =========================================================================
+        // GESTION DES QUANTITÉS & SUPPRESSION
+        // =========================================================================
+        function updateQuantity(id, delta) {
+            const idx = inventory.findIndex(i => i.id === id);
+            if (idx === -1) return;
+
+            const newQty = inventory[idx].quantity + delta;
+            if (newQty <= 0) {
+                const removed = inventory[idx];
+                inventory.splice(idx, 1);
+                saveInventory();
+                showToast(`🗑️ "${removed.name}" retiré du stock`);
+            } else {
+                inventory[idx].quantity = newQty;
+                saveInventory();
+            }
+        }
+
+        function deleteProduct(id) {
+            const idx = inventory.findIndex(i => i.id === id);
+            if (idx === -1) return;
+            const name = inventory[idx].name;
+            inventory.splice(idx, 1);
+            saveInventory();
+            showToast(`🗑️ "${name}" supprimé`);
+        }
+
+        // =========================================================================
+        // SCANNER DE CODE-BARRES (CAMÉRA iOS / iPadOS + OPEN FOOD FACTS)
+        // =========================================================================
+        async function openScannerModal() {
+            const modal = document.getElementById('scanner-modal');
+            const loading = document.getElementById('scanner-loading');
+            const errorBox = document.getElementById('camera-error-box');
+            document.getElementById('manual-barcode-input').value = '';
+
+            modal.classList.remove('hidden');
+            loading.classList.remove('hidden');
+            errorBox.classList.add('hidden');
+
+            try {
+                if (typeof Html5Qrcode === 'undefined') {
+                    throw new Error('Librairie scanner non chargée');
+                }
+                html5QrCode = new Html5Qrcode('reader');
+                const config = {
+                    fps: 10,
+                    qrbox: { width: 250, height: 150 },
+                    aspectRatio: 1.333
+                };
+
+                await html5QrCode.start(
+                    { facingMode: 'environment' },
+                    config,
+                    (decodedText) => {
+                        onBarcodeScanned(decodedText);
+                    },
+                    () => {}
+                );
+                isScanning = true;
+                loading.classList.add('hidden');
+            } catch (err) {
+                console.warn('Caméra non disponible:', err);
+                loading.classList.add('hidden');
+                errorBox.classList.remove('hidden');
+                if (window.location.protocol !== 'https:' && window.location.hostname !== 'localhost') {
+                    document.getElementById('camera-error-msg').textContent =
+                        "Safari iOS/iPadOS autorise l'appareil photo uniquement sur un site HTTPS (ou localhost). Saisissez le numéro du code-barres ci-dessous pour retrouver le produit automatiquement !";
+                }
+            }
+        }
+
+        async function closeScannerModal() {
+            const modal = document.getElementById('scanner-modal');
+            modal.classList.add('hidden');
+            if (html5QrCode && isScanning) {
+                try {
+                    await html5QrCode.stop();
+                    html5QrCode.clear();
+                } catch (e) {
+                    console.warn('Arrêt caméra:', e);
+                }
+                isScanning = false;
+            }
+        }
+
+        function lookupManualBarcode() {
+            const code = document.getElementById('manual-barcode-input').value.trim();
+            if (!code) {
+                showToast('⚠️ Veuillez saisir un code-barres');
+                return;
+            }
+            onBarcodeScanned(code);
+        }
+
+        async function onBarcodeScanned(barcode) {
+            await closeScannerModal();
+            openAddModal({ barcode });
+
+            const statusEl = document.getElementById('off-status');
+            statusEl.className = 'mb-4 p-3 rounded-2xl text-xs font-medium flex items-center gap-2.5 bg-blue-50 text-blue-800 border border-blue-200';
+            statusEl.innerHTML = `<div class="w-4 h-4 border-2 border-blue-600 border-t-transparent rounded-full animate-spin shrink-0"></div><span>Recherche du produit (${escapeHTML(barcode)})...</span>`;
+            statusEl.classList.remove('hidden');
+
+            try {
+                const response = await fetch(`https://world.openfoodfacts.org/api/v2/product/${encodeURIComponent(barcode)}.json`);
+                const data = await response.json();
+
+                if (data.status === 1 && data.product) {
+                    const p = data.product;
+                    const productName = p.product_name_fr || p.product_name || p.generic_name_fr || '';
+                    const brand = p.brands ? p.brands.split(',')[0].trim() : '';
+                    const fullName = productName && brand && !productName.toLowerCase().includes(brand.toLowerCase())
+                        ? `${productName} (${brand})`
+                        : (productName || brand);
+
+                    if (fullName) {
+                        document.getElementById('prod-name').value = fullName;
+                    }
+
+                    // Récupération de la miniature photo depuis Open Food Facts
+                    const imgUrl = extractOFFImageUrl(p);
+                    if (imgUrl) {
+                        setModalImagePreview(imgUrl);
+                    } else if (fullName) {
+                        // Si la fiche code-barres n'a pas de photo, chercher une miniature par nom
+                        searchWebImagesByName(fullName, true);
+                    }
+
+                    // Détection intelligente de la catégorie via les tags Open Food Facts
+                    const tags = ((p.categories_tags || []).join(' ') + ' ' + (p.conservation_conditions_fr || '') + ' ' + (p.labels_tags || []).join(' ')).toLowerCase();
+                    let detectedCat = 'dry';
+                    if (tags.includes('frozen') || tags.includes('surgel') || tags.includes('congel')) {
+                        detectedCat = 'frozen';
+                    } else if (tags.includes('fresh') || tags.includes('frais') || tags.includes('refrigerat') || tags.includes('dairy') || tags.includes('lait') || tags.includes('yaourt') || tags.includes('viande') || tags.includes('meat') || tags.includes('cheese') || tags.includes('fromage')) {
+                        detectedCat = 'fresh';
+                    }
+
+                    const radio = document.querySelector(`input[name="prod-category"][value="${detectedCat}"]`);
+                    if (radio) {
+                        radio.checked = true;
+                        onCategoryChange();
+                    }
+
+                    statusEl.className = 'mb-4 p-3 rounded-2xl text-xs font-medium flex items-center gap-2 bg-emerald-50 text-emerald-800 border border-emerald-200';
+                    statusEl.innerHTML = `<span>✅</span><span>Produit${imgUrl ? ' et photo' : ''} reconnu${imgUrl ? 's' : ''} ! Vérifiez la catégorie et la date limite.</span>`;
+                } else {
+                    statusEl.className = 'mb-4 p-3 rounded-2xl text-xs font-medium flex items-center gap-2 bg-amber-50 text-amber-800 border border-amber-200';
+                    statusEl.innerHTML = `<span>ℹ️</span><span>Code-barres inconnu dans la base. Saisissez le nom manuellement.</span>`;
+                }
+            } catch (err) {
+                statusEl.className = 'mb-4 p-3 rounded-2xl text-xs font-medium flex items-center gap-2 bg-slate-100 text-slate-700 border border-slate-200';
+                statusEl.innerHTML = `<span>📡</span><span>Hors-ligne : saisissez le nom du produit manuellement.</span>`;
+            }
+        }
+
+        // =========================================================================
+        // RECHERCHE & APERÇU DES MINIATURES PHOTO WEB (OPEN FOOD FACTS)
+        // =========================================================================
+        function extractOFFImageUrl(product) {
+            if (!product) return '';
+            const selected = product.selected_images && product.selected_images.front;
+            if (selected) {
+                const small = selected.small && (selected.small.fr || selected.small.en || Object.values(selected.small)[0]);
+                if (small) return small;
+                const display = selected.display && (selected.display.fr || selected.display.en || Object.values(selected.display)[0]);
+                if (display) return display;
+            }
+            return product.image_front_small_url || product.image_front_thumb_url || product.image_small_url || product.image_url || '';
+        }
+
+        function setModalImagePreview(url) {
+            const cleanUrl = (url || '').trim();
+            document.getElementById('prod-image-url').value = cleanUrl;
+            const urlInput = document.getElementById('prod-image-url-input');
+            if (urlInput && urlInput.value !== cleanUrl) {
+                urlInput.value = cleanUrl;
+            }
+
+            const imgEl = document.getElementById('modal-image-img');
+            const fallbackEl = document.getElementById('modal-image-fallback');
+
+            if (cleanUrl && cleanUrl.startsWith('http')) {
+                imgEl.src = cleanUrl;
+                imgEl.onerror = () => {
+                    imgEl.classList.add('hidden');
+                    fallbackEl.classList.remove('hidden');
+                };
+                imgEl.onload = () => {
+                    imgEl.classList.remove('hidden');
+                    fallbackEl.classList.add('hidden');
+                };
+            } else {
+                imgEl.src = '';
+                imgEl.classList.add('hidden');
+                fallbackEl.classList.remove('hidden');
+            }
+        }
+
+        function clearProductImage() {
+            setModalImagePreview('');
+            document.getElementById('web-image-suggestions').classList.add('hidden');
+        }
+
+        function onProductNameInput() {
+            const query = document.getElementById('prod-name').value.trim();
+            const currentImg = document.getElementById('prod-image-url').value.trim();
+            clearTimeout(webSearchDebounceTimer);
+
+            if (query.length < 3) return;
+            // Recherche automatique en arrière-plan si aucune photo n'est encore sélectionnée
+            webSearchDebounceTimer = setTimeout(() => {
+                if (query !== lastSearchedQuery) {
+                    searchWebImagesByName(query, !currentImg);
+                }
+            }, 650);
+        }
+
+        function triggerWebImageSearch(autoSelectFirst = true) {
+            const query = document.getElementById('prod-name').value.trim();
+            if (!query) {
+                showToast('✍️ Tapez d\'abord le nom du produit');
+                document.getElementById('prod-name').focus();
+                return;
+            }
+            searchWebImagesByName(query, autoSelectFirst);
+        }
+
+        async function searchWebImagesByName(query, autoSelectFirst = false) {
+            lastSearchedQuery = query;
+            const box = document.getElementById('web-image-suggestions');
+            const list = document.getElementById('web-image-list');
+            const label = document.getElementById('web-image-label');
+
+            box.classList.remove('hidden');
+            label.textContent = 'Recherche de photo sur le web...';
+            list.innerHTML = `<div class="py-2 px-3 text-xs text-slate-400 flex items-center gap-2"><div class="w-3.5 h-3.5 border-2 border-blue-500 border-t-transparent rounded-full animate-spin"></div><span>Chargement...</span></div>`;
+
+            try {
+                const url = `https://world.openfoodfacts.org/cgi/search.pl?search_terms=${encodeURIComponent(query)}&search_simple=1&action=process&json=1&page_size=8&fields=product_name,brands,image_front_small_url,image_front_thumb_url`;
+                const res = await fetch(url);
+                const data = await res.json();
+
+                const candidates = (data.products || [])
+                    .map(p => ({
+                        img: p.image_front_small_url || p.image_front_thumb_url || '',
+                        name: p.product_name || p.brands || query
+                    }))
+                    .filter(item => item.img && item.img.startsWith('http'))
+                    .slice(0, 5);
+
+                if (candidates.length === 0) {
+                    label.textContent = 'Aucune photo trouvée pour ce nom';
+                    list.innerHTML = `<span class="text-[11px] text-slate-400 py-1">Essayez un mot-clé plus simple (ex: "Nutella", "Lait", "Pâtes").</span>`;
+                    return;
+                }
+
+                label.textContent = 'Choisir une miniature web :';
+                if (autoSelectFirst && !document.getElementById('prod-image-url').value) {
+                    setModalImagePreview(candidates[0].img);
+                }
+
+                const activeUrl = document.getElementById('prod-image-url').value;
+                list.innerHTML = candidates.map(c => {
+                    const isSelected = activeUrl === c.img;
+                    return `
+                    <button type="button" onclick="selectWebThumbnail('${escapeAttr(c.img)}', this)" title="${escapeAttr(c.name)}"
+                        class="web-thumb-btn w-14 h-14 shrink-0 rounded-xl bg-white border-2 ${isSelected ? 'border-blue-600 ring-2 ring-blue-200' : 'border-slate-200'} overflow-hidden p-1 hover:border-blue-400 active:scale-95 transition">
+                        <img src="${escapeAttr(c.img)}" alt="${escapeAttr(c.name)}" class="w-full h-full object-contain" onerror="this.parentElement.remove()">
+                    </button>`;
+                }).join('');
+            } catch (e) {
+                box.classList.add('hidden');
+            }
+        }
+
+        function selectWebThumbnail(url, btnEl) {
+            setModalImagePreview(url);
+            document.querySelectorAll('.web-thumb-btn').forEach(b => {
+                b.classList.remove('border-blue-600', 'ring-2', 'ring-blue-200');
+                b.classList.add('border-slate-200');
+            });
+            if (btnEl) {
+                btnEl.classList.remove('border-slate-200');
+                btnEl.classList.add('border-blue-600', 'ring-2', 'ring-blue-200');
+            }
+        }
+
+        function openImageLightbox(url, title) {
+            if (!url) return;
+            document.getElementById('lightbox-img').src = url;
+            document.getElementById('lightbox-title').textContent = title || '';
+            document.getElementById('image-lightbox').classList.remove('hidden');
+        }
+
+        function closeImageLightbox() {
+            document.getElementById('image-lightbox').classList.add('hidden');
+        }
+
+        // =========================================================================
+        // FORMULAIRE D'AJOUT / ÉDITION DE PRODUIT
+        // =========================================================================
+        function openAddModal(prefill = {}) {
+            document.getElementById('modal-title').textContent = 'Ajouter un produit';
+            document.getElementById('edit-id').value = '';
+            document.getElementById('prod-name').value = prefill.name || '';
+            document.getElementById('prod-qty').value = prefill.quantity || 1;
+            document.getElementById('prod-unit').value = prefill.unit || 'pièce(s)';
+            document.getElementById('prod-barcode').value = prefill.barcode || '';
+            document.getElementById('off-status').classList.add('hidden');
+            document.getElementById('web-image-suggestions').classList.add('hidden');
+            lastSearchedQuery = '';
+            setModalImagePreview(prefill.imageUrl || '');
+
+            const todayStr = new Date().toISOString().split('T')[0];
+            document.getElementById('prod-added').value = todayStr;
+
+            // Catégorie par défaut selon le filtre actif (ou surgelé par défaut)
+            const defaultCat = ['frozen', 'fresh', 'dry'].includes(currentFilter) ? currentFilter : 'frozen';
+            const radio = document.querySelector(`input[name="prod-category"][value="${defaultCat}"]`);
+            if (radio) radio.checked = true;
+
+            onCategoryChange(true);
+            document.getElementById('product-modal').classList.remove('hidden');
+            if (!prefill.barcode) {
+                setTimeout(() => document.getElementById('prod-name').focus(), 150);
+            }
+        }
+
+        function openEditModal(id) {
+            const item = inventory.find(i => i.id === id);
+            if (!item) return;
+
+            document.getElementById('modal-title').textContent = 'Modifier le produit';
+            document.getElementById('edit-id').value = item.id;
+            document.getElementById('prod-name').value = item.name;
+            document.getElementById('prod-qty').value = item.quantity;
+            document.getElementById('prod-unit').value = item.unit;
+            document.getElementById('prod-added').value = item.addedDate;
+            document.getElementById('prod-expiry').value = item.expiryDate;
+            document.getElementById('prod-barcode').value = item.barcode || '';
+            document.getElementById('off-status').classList.add('hidden');
+            document.getElementById('web-image-suggestions').classList.add('hidden');
+            lastSearchedQuery = item.name;
+            setModalImagePreview(item.imageUrl || '');
+
+            const radio = document.querySelector(`input[name="prod-category"][value="${item.category}"]`);
+            if (radio) radio.checked = true;
+
+            onCategoryChange(false);
+            document.getElementById('product-modal').classList.remove('hidden');
+        }
+
+        function closeProductModal() {
+            document.getElementById('product-modal').classList.add('hidden');
+        }
+
+        function adjustModalQty(delta) {
+            const input = document.getElementById('prod-qty');
+            const val = parseInt(input.value || '1', 10) + delta;
+            input.value = Math.max(1, val);
+        }
+
+        function onCategoryChange(autoSetExpiry = true) {
+            const cat = document.querySelector('input[name="prod-category"]:checked').value;
+            document.getElementById('added-date-label').textContent =
+                cat === 'frozen' ? 'Date de mise au congélateur' : "Date d'ajout / achat";
+            const fallbackIcon = document.getElementById('modal-image-fallback');
+            if (fallbackIcon && CATEGORIES[cat]) {
+                fallbackIcon.textContent = CATEGORIES[cat].emoji;
+            }
+
+            renderExpiryShortcuts();
+
+            if (autoSetExpiry) {
+                // Appliquer automatiquement une durée par défaut cohérente
+                if (cat === 'frozen') applyExpiryOffset({ months: 3 });
+                else if (cat === 'fresh') applyExpiryOffset({ days: 5 });
+                else applyExpiryOffset({ months: 6 });
+            }
+        }
+
+        function renderExpiryShortcuts() {
+            const cat = document.querySelector('input[name="prod-category"]:checked').value;
+            const container = document.getElementById('expiry-shortcuts');
+            const shortcuts = EXPIRY_SHORTCUTS[cat] || [];
+
+            container.innerHTML = shortcuts.map(s => `
+                <button type="button" onclick='applyExpiryOffset(${JSON.stringify(s)})'
+                    class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-blue-100 hover:text-blue-700 text-slate-700 text-xs font-semibold transition active:scale-95">
+                    ${s.label}
+                </button>
+            `).join('');
+        }
+
+        function applyExpiryOffset(offset) {
+            const baseDateStr = document.getElementById('prod-added').value || new Date().toISOString().split('T')[0];
+            const date = new Date(baseDateStr + 'T00:00:00');
+            if (offset.days) date.setDate(date.getDate() + offset.days);
+            if (offset.months) date.setMonth(date.getMonth() + offset.months);
+            document.getElementById('prod-expiry').value = date.toISOString().split('T')[0];
+        }
+
+        function saveProduct(e) {
+            e.preventDefault();
+            const editId = document.getElementById('edit-id').value;
+            const name = document.getElementById('prod-name').value.trim();
+            const category = document.querySelector('input[name="prod-category"]:checked').value;
+            const quantity = Math.max(1, parseInt(document.getElementById('prod-qty').value, 10) || 1);
+            const unit = document.getElementById('prod-unit').value;
+            const addedDate = document.getElementById('prod-added').value;
+            const expiryDate = document.getElementById('prod-expiry').value;
+            const barcode = document.getElementById('prod-barcode').value.trim();
+            const imageUrl = document.getElementById('prod-image-url').value.trim();
+
+            if (!name || !expiryDate) return;
+
+            if (editId) {
+                const idx = inventory.findIndex(i => i.id === editId);
+                if (idx !== -1) {
+                    inventory[idx] = { ...inventory[idx], name, category, quantity, unit, addedDate, expiryDate, barcode, imageUrl };
+                }
+                showToast('✅ Produit mis à jour');
+            } else {
+                inventory.unshift({
+                    id: 'prod-' + Date.now() + '-' + Math.random().toString(36).substring(2, 6),
+                    name,
+                    category,
+                    quantity,
+                    unit,
+                    addedDate,
+                    expiryDate,
+                    barcode,
+                    imageUrl
+                });
+                showToast('✅ Ajouté au garde-manger');
+            }
+
+            saveInventory();
+            closeProductModal();
+        }
+
+        // =========================================================================
+        // PARAMÈTRES, EXPORT / IMPORT JSON & VIDAGE
+        // =========================================================================
+        function openSettingsModal() {
+            document.getElementById('thresh-frozen').value = settings.thresholds.frozen;
+            document.getElementById('thresh-fresh').value = settings.thresholds.fresh;
+            document.getElementById('thresh-dry').value = settings.thresholds.dry;
+            document.getElementById('settings-modal').classList.remove('hidden');
+        }
+
+        function closeSettingsModal() {
+            document.getElementById('settings-modal').classList.add('hidden');
+        }
+
+        function saveThresholds() {
+            settings.thresholds.frozen = Math.max(1, parseInt(document.getElementById('thresh-frozen').value, 10) || 15);
+            settings.thresholds.fresh = Math.max(1, parseInt(document.getElementById('thresh-fresh').value, 10) || 3);
+            settings.thresholds.dry = Math.max(1, parseInt(document.getElementById('thresh-dry').value, 10) || 15);
+            saveSettingsToStorage();
+            renderInventory();
+            showToast('✅ Seuils d\'alerte enregistrés');
+        }
+
+        function exportJSON() {
+            const dataStr = JSON.stringify({ version: 1, exportedAt: new Date().toISOString(), inventory, settings }, null, 2);
+            const blob = new Blob([dataStr], { type: 'application/json' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            const dateTag = new Date().toISOString().split('T')[0];
+            a.href = url;
+            a.download = `inventaire-alimentaire-${dateTag}.json`;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            URL.revokeObjectURL(url);
+            showToast('📥 Fichier JSON exporté');
+        }
+
+        function importJSON(event) {
+            const file = event.target.files[0];
+            if (!file) return;
+
+            const reader = new FileReader();
+            reader.onload = (e) => {
+                try {
+                    const parsed = JSON.parse(e.target.result);
+                    const importedItems = Array.isArray(parsed) ? parsed : parsed.inventory;
+                    if (!Array.isArray(importedItems)) throw new Error('Format invalide');
+
+                    inventory = importedItems;
+                    if (parsed.settings && parsed.settings.thresholds) {
+                        settings.thresholds = { ...settings.thresholds, ...parsed.settings.thresholds };
+                        saveSettingsToStorage();
+                    }
+                    saveInventory();
+                    closeSettingsModal();
+                    showToast(`✅ ${inventory.length} produits importés`);
+                } catch (err) {
+                    showToast('❌ Fichier JSON invalide');
+                }
+            };
+            reader.readAsText(file);
+            event.target.value = '';
+        }
+
+        function confirmClearAll() {
+            const btn = document.getElementById('clear-all-btn');
+            if (btn.dataset.confirmed === 'true') {
+                inventory = [];
+                saveInventory();
+                btn.dataset.confirmed = 'false';
+                btn.textContent = 'Tout vider';
+                closeSettingsModal();
+                showToast('🗑️ Inventaire vidé');
+            } else {
+                btn.dataset.confirmed = 'true';
+                btn.textContent = 'Appuyez encore pour confirmer';
+                clearTimeout(clearConfirmTimeout);
+                clearConfirmTimeout = setTimeout(() => {
+                    btn.dataset.confirmed = 'false';
+                    btn.textContent = 'Tout vider';
+                }, 3500);
+            }
+        }
+
+        // =========================================================================
+        // UTILITAIRES (TOAST & ÉCHAPPEMENT HTML)
+        // =========================================================================
+        let toastTimer = null;
+        function showToast(message) {
+            const toast = document.getElementById('toast');
+            const content = document.getElementById('toast-content');
+            content.textContent = message;
+
+            toast.classList.remove('opacity-0', '-translate-y-2');
+            toast.classList.add('opacity-100', 'translate-y-0');
+
+            clearTimeout(toastTimer);
+            toastTimer = setTimeout(() => {
+                toast.classList.remove('opacity-100', 'translate-y-0');
+                toast.classList.add('opacity-0', '-translate-y-2');
+            }, 2600);
+        }
+
+        function escapeHTML(str) {
+            if (!str) return '';
+            return String(str).replace(/[&<>"']/g, m => ({
+                '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+            })[m]);
+        }
+
+        function escapeAttr(str) {
+            return escapeHTML(str).replace(/\\/g, '\\\\');
+        }
+    </script>
+</body>
+</html>
